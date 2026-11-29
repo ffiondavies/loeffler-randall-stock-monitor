@@ -103,8 +103,9 @@ while True:
 
             if available and not last_available[handle]:
                 cart_url = (
-                    f"{BASE}/cart/{variant['id']}:1"
-                )
+    f"{BASE}/cart/{variant['id']}:1"
+    "?payment=shop_pay"
+)
                 product_url = (
                     f"{BASE}/products/{handle}"
                     f"?variant={variant['id']}"
