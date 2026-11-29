@@ -5,7 +5,7 @@ import re
 import requests
 from datetime import datetime, timezone
 
-BASE = "https://loefflerrandall.com"
+BASE = "https://loefflerrandall.com/en-gb"
 PRODUCT = BASE + "/products/danny-brown-stretch-suede-boot"
 
 SIZE = "8.5"
