@@ -6,18 +6,28 @@ import requests
 from datetime import datetime, timezone
 
 BASE = "https://loefflerrandall.com/en-gb"
-PRODUCT = BASE + "/products/danny-brown-stretch-suede-boot"
-
 SIZE = "8.5"
 INTERVAL = 15
 
-TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+PRODUCTS = [
+    {
+        "name": "Danny Brown Stretch Suede Boot",
+        "handle": "danny-brown-stretch-suede-boot"
+    },
+    {
+        "name": "Danny Brown Leather Lug Boot",
+        "handle": "danny-brown-leather-lug-boot"
+    }
+]
+
+TOKEN = os.environ["TELEGRAM_BOT_TOKEN"].strip()
+CHAT_ID = os.environ["TELEGRAM_CHAT_ID"].strip()
 
 session = requests.Session()
 session.headers.update({
     "User-Agent": "PersonalStockMonitor/1.0",
-    "Accept": "application/json"
+    "Accept": "application/json",
+    "Accept-Language": "en-GB,en;q=0.9"
 })
 
 def notify(message):
@@ -30,15 +40,20 @@ def notify(message):
         },
         timeout=15
     )
-    response.raise_for_status()
+    if not response.ok:
+        raise RuntimeError(
+            f"Telegram error: {response.status_code}"
+        )
 
-def check_stock():
-    response = session.get(PRODUCT + ".js", timeout=15)
+def check_stock(product):
+    url = f"{BASE}/products/{product['handle']}.js"
+
+    response = session.get(url, timeout=15)
     response.raise_for_status()
-    product = response.json()
+    data = response.json()
 
     matches = [
-        variant for variant in product["variants"]
+        variant for variant in data["variants"]
         if any(
             re.fullmatch(
                 r"(?:US\s*)?8\.5",
@@ -50,50 +65,91 @@ def check_stock():
     ]
 
     if len(matches) != 1:
-        raise ValueError("Cannot uniquely identify size US 8.5")
+        raise ValueError("Cannot uniquely identify US 8.5")
 
     return matches[0]
 
-notify("Boot stock monitor is running. Watching US 8.5.")
+last_available = {
+    product["handle"]: False
+    for product in PRODUCTS
+}
 
-last_available = False
+notify(
+    "UK boot stock monitor is running!\n\n"
+    "Monitoring both products in US 8.5:\n"
+    "- Brown Stretch Suede Boot\n"
+    "- Brown Leather Lug Boot"
+)
+
 delay = INTERVAL
 
 while True:
-    try:
-        variant = check_stock()
-        available = variant["available"] is True
+    failed = False
+    retry_after = 0
 
-        print(
-            datetime.now(timezone.utc).isoformat(),
-            f"US {SIZE}: {'IN STOCK' if available else 'Sold out'}",
-            flush=True
-        )
+    for product in PRODUCTS:
+        try:
+            variant = check_stock(product)
+            available = variant["available"] is True
+            handle = product["handle"]
+            name = product["name"]
 
-        if available and not last_available:
-            cart_url = f"{BASE}/cart/{variant['id']}:1"
-
-            notify(
-                "YOUR BOOTS ARE BACK IN STOCK!\n\n"
-                "Danny Brown Stretch Suede Boot\n"
-                "US 8.5\n\n"
-                f"BUY NOW: {cart_url}"
+            print(
+                datetime.now(timezone.utc).isoformat(),
+                f"{name} | US {SIZE} | "
+                f"{'IN STOCK' if available else 'Sold out'}",
+                flush=True
             )
 
-        last_available = available
+            if available and not last_available[handle]:
+                cart_url = (
+                    f"{BASE}/cart/{variant['id']}:1"
+                )
+                product_url = (
+                    f"{BASE}/products/{handle}"
+                    f"?variant={variant['id']}"
+                )
+
+                notify(
+                    "YOUR BOOTS ARE BACK IN STOCK!\n\n"
+                    f"{name}\n"
+                    f"Size: US {SIZE}\n"
+                    "Store: UK\n\n"
+                    f"BUY NOW: {cart_url}\n\n"
+                    f"Product page: {product_url}"
+                )
+
+            last_available[handle] = available
+
+        except requests.HTTPError as error:
+            status = error.response.status_code
+            print(
+                f"{product['name']}: HTTP {status}",
+                flush=True
+            )
+            failed = True
+
+            if status == 429:
+                retry = error.response.headers.get(
+                    "Retry-After", ""
+                )
+                if retry.isdigit():
+                    retry_after = int(retry)
+                break
+
+        except Exception as error:
+            print(
+                f"{product['name']}: "
+                f"{type(error).__name__}",
+                flush=True
+            )
+            failed = True
+
+    if failed:
+        delay = min(max(delay * 2, 60), 3600)
+        delay = max(delay, retry_after)
+    else:
         delay = INTERVAL
 
-    except requests.HTTPError as error:
-        status = error.response.status_code
-        print(f"HTTP error: {status}", flush=True)
-        delay = min(max(delay * 2, 60), 3600)
-        if status == 429:
-            retry = error.response.headers.get("Retry-After", "")
-            if retry.isdigit():
-                delay = max(delay, int(retry))
-
-    except Exception as error:
-        print(type(error).__name__, flush=True)
-        delay = min(max(delay * 2, 60), 3600)
-
     time.sleep(delay)
+
